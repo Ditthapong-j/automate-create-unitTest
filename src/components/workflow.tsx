@@ -30,14 +30,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
-import { Icons } from "./icons";
 import { getJiraTickets } from "@/ai/flows/get-jira-tickets-flow";
 import type { JiraTicket } from "@/ai/schemas/jira-ticket-schema";
 import { scaffoldUnitTest } from "@/ai/flows/scaffold-unit-test-flow";
 import type { ScaffoldUnitTestInput } from "@/ai/schemas/scaffold-unit-test-schema";
+import { createPR } from "@/ai/flows/create-pr-flow";
 
 
 type WorkflowStep =
@@ -105,6 +106,7 @@ export function Workflow() {
   const [jiraTickets, setJiraTickets] = useState<JiraTicket[]>([]);
   const [selectedJiraId, setSelectedJiraId] = useState("");
   const [jiraTicket, setJiraTicket] = useState<JiraTicket | null>(null);
+  const [filePathToTest, setFilePathToTest] = useState("");
   const [branchName, setBranchName] = useState("");
   const [testFileContent, setTestFileContent] = useState("");
   const [prUrl, setPrUrl] =useState("");
@@ -120,7 +122,7 @@ export function Workflow() {
     } catch (error) {
       toast({
         title: "Error",
-        description: "Failed to fetch Jira tickets.",
+        description: "Failed to fetch Jira tickets. Check your credentials in the .env file.",
         variant: "destructive",
       });
       setStep("idle");
@@ -136,12 +138,28 @@ export function Workflow() {
     }
   };
   
-  const handleCreatePR = async (provider: string) => {
+  const handleCreatePR = async () => {
+    if (!jiraTicket || !branchName || !testFileContent) return;
     setStep("creating_pr");
-    setTimeout(() => {
-      setPrUrl(`https://github.com/example/autopilot/pull/1`);
-      setStep("done");
-    }, 2000);
+    try {
+        const url = await createPR({
+            branchName,
+            filePath: `tests/${branchName.split('/')[1]}.test.ts`,
+            fileContent: testFileContent,
+            commitMessage: `feat(${jiraTicket.id}): add unit test for ${jiraTicket.title}`,
+            prTitle: `[${jiraTicket.id}] ${jiraTicket.title}`,
+            prBody: `This PR introduces unit tests for the feature described in Jira ticket ${jiraTicket.id}.`,
+        });
+        setPrUrl(url);
+        setStep("done");
+    } catch (error) {
+        toast({
+            title: "Error Creating PR",
+            description: "Failed to create pull request. Please check your GitHub credentials.",
+            variant: "destructive",
+        });
+        setStep("pr");
+    }
   };
 
   const handleReset = () => {
@@ -150,6 +168,7 @@ export function Workflow() {
     setSelectedJiraId("");
     setJiraTicket(null);
     setBranchName("");
+    setFilePathToTest("");
     setTestFileContent("");
     setPrUrl("");
   };
@@ -168,20 +187,21 @@ export function Workflow() {
                 setBranchName(`feature/${jiraTicket.id}-${formattedTitle}`);
                 setStep("scaffolding");
             }, 1500);
-        } else if (step === "scaffolding" && branchName && jiraTicket) {
+        } else if (step === "scaffolding" && branchName && jiraTicket && filePathToTest) {
             try {
                 const content = await scaffoldUnitTest({
                     ticketId: jiraTicket.id,
                     ticketTitle: jiraTicket.title,
                     ticketDescription: jiraTicket.description,
                     branchName: branchName,
+                    filePathToTest: filePathToTest,
                 });
                 setTestFileContent(content);
                 setStep("pr");
             } catch (error) {
                 toast({
                     title: "Error",
-                    description: "Failed to scaffold unit test.",
+                    description: "Failed to scaffold unit test. Check the file path and your GitHub token.",
                     variant: "destructive",
                 });
                 setStep("scaffolding"); // Stay on this step if it fails
@@ -192,19 +212,21 @@ export function Workflow() {
     runWorkflow();
 
     return () => clearTimeout(timeoutId);
-  }, [step, jiraTicket, branchName, toast]);
+  }, [step, jiraTicket, branchName, filePathToTest, toast]);
 
-  const getStatus = (currentStep: WorkflowStep): Status => {
+  const getStatus = (currentStep: WorkflowStep, errorStep?: boolean): Status => {
     const stepOrder: WorkflowStep[] = ["idle", "loading_tickets", "selecting_ticket", "fetching", "branching", "scaffolding", "pr", "creating_pr", "done"];
     const currentIndex = stepOrder.indexOf(step);
     const targetIndex = stepOrder.indexOf(currentStep);
 
+    if (errorStep) return "error";
     if (targetIndex < currentIndex) return "done";
     if (targetIndex === currentIndex) return "running";
     return "pending";
   };
   
   const isFinished = step === 'done';
+  const showWorkflow = step !== "idle" && step !== "loading_tickets" && step !== "selecting_ticket";
 
   return (
     <Card className="w-full max-w-2xl bg-card/50 backdrop-blur-sm shadow-2xl shadow-primary/5">
@@ -260,7 +282,7 @@ export function Workflow() {
                  </div>
             )}
             
-            {step !== "idle" && step !== "loading_tickets" && step !== "selecting_ticket" && (
+            {showWorkflow && (
               <>
                 <Separator />
                 <div className="space-y-6">
@@ -289,11 +311,19 @@ export function Workflow() {
                     title="Scaffold Unit Test"
                     status={getStatus("scaffolding")}
                   >
-                    {testFileContent && (
-                      <pre className="font-code text-sm bg-black/30 p-4 rounded-md overflow-x-auto">
-                        <code>{testFileContent}</code>
-                      </pre>
-                    )}
+                     <div className="flex flex-col gap-3">
+                        <Input 
+                            placeholder="Enter file path to test (e.g., src/components/button.tsx)"
+                            value={filePathToTest}
+                            onChange={(e) => setFilePathToTest(e.target.value)}
+                            disabled={step !== 'scaffolding'}
+                        />
+                        {testFileContent && (
+                          <pre className="font-code text-sm bg-black/30 p-4 rounded-md overflow-x-auto">
+                            <code>{testFileContent}</code>
+                          </pre>
+                        )}
+                     </div>
                   </StatusStep>
 
                   <StatusStep
@@ -303,16 +333,10 @@ export function Workflow() {
                   >
                     {(step === 'pr' || step === 'creating_pr') && (
                        <div className="flex flex-col gap-3">
-                        <p className="text-muted-foreground">Connect to your Git provider to create a pull request targeting the <code className="font-mono text-accent bg-accent/10 px-1.5 py-0.5 rounded">development</code> branch.</p>
+                        <p className="text-muted-foreground">Creates a pull request targeting the <code className="font-mono text-accent bg-accent/10 px-1.5 py-0.5 rounded">main</code> branch.</p>
                         <div className="flex flex-wrap gap-2">
-                            <Button variant="outline" onClick={() => handleCreatePR("github")} disabled={step === 'creating_pr'}>
-                                <Icons.github className="mr-2" /> GitHub
-                            </Button>
-                             <Button variant="outline" onClick={() => handleCreatePR("gitlab")} disabled={step === 'creating_pr'}>
-                                <Icons.gitlab className="mr-2" /> GitLab
-                            </Button>
-                             <Button variant="outline" onClick={() => handleCreatePR("bitbucket")} disabled={step === 'creating_pr'}>
-                                <Icons.bitbucket className="mr-2" /> Bitbucket
+                            <Button onClick={handleCreatePR} disabled={step === 'creating_pr'}>
+                                Create Pull Request
                             </Button>
                         </div>
                        </div>

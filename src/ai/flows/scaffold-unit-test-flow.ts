@@ -8,6 +8,7 @@
 import { ai } from '@/ai/genkit';
 import { z } from 'genkit';
 import { ScaffoldUnitTestInputSchema, type ScaffoldUnitTestInput } from '@/ai/schemas/scaffold-unit-test-schema';
+import { getFileContent } from '@/services/github-service';
 
 const scaffoldUnitTestFlow = ai.defineFlow(
   {
@@ -16,19 +17,26 @@ const scaffoldUnitTestFlow = ai.defineFlow(
     outputSchema: z.string(),
   },
   async (input) => {
+    const fileContent = await getFileContent(input.filePathToTest);
+
     const { text } = await ai.generate({
       prompt: `
         You are an expert software engineer specializing in unit tests.
-        Generate a scaffold for a unit test file based on the provided Jira ticket details.
-        The file should be named based on the branch name.
+        Generate a scaffold for a unit test file based on the provided Jira ticket details and the content of the file to be tested.
+        The file should be named based on the branch name, but with a '.test.ts' extension.
 
-        Branch Name: ${input.branchName}
         Jira Ticket ID: ${input.ticketId}
         Jira Ticket Title: ${input.ticketTitle}
         Jira Ticket Description: ${input.ticketDescription || 'No description provided.'}
 
-        Create a basic test structure. Include a describe block based on the ticket title, and generate at least two "it" blocks with placeholder assertions.
-        The output should be only the code content for the test file.
+        File to test: ${input.filePathToTest}
+        File content:
+        \`\`\`
+        ${fileContent}
+        \`\`\`
+
+        Create a comprehensive test structure. Include a describe block based on the ticket title, and generate relevant "it" blocks with placeholder assertions based on the file content.
+        The output should be only the code content for the test file, without any surrounding markdown or explanations.
       `,
     });
     return text;
