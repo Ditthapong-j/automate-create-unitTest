@@ -251,7 +251,7 @@ export function Workflow() {
                     title="Jira Ticket Details"
                     status={getStatus("fetching")}
                   >
-                    {jiraTicket && (
+                    {jiraTicket?.description && (
                       <p className="text-muted-foreground pl-10 border-l-2 border-border ml-2.5 "><i className="pl-4">{jiraTicket.description}</i></p>
                     )}
                   </StatusStep>

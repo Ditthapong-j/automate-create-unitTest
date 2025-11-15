@@ -10,7 +10,7 @@ import { z } from 'genkit';
 export const JiraTicketSchema = z.object({
   id: z.string().describe('The Jira ticket ID.'),
   title: z.string().describe('The title of the Jira ticket.'),
-  description: z.string().describe('The description of the Jira ticket.'),
+  description: z.string().optional().describe('The description of the Jira ticket.'),
 });
 
 export type JiraTicket = z.infer<typeof JiraTicketSchema>;

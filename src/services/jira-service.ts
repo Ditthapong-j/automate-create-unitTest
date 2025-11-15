@@ -39,12 +39,10 @@ export async function getJiraTicketsFromApi(): Promise<JiraTicket[]> {
   }
 
   // JQL to get issues from a specific project, of a certain type, assigned to the current user, and in 'To Do' or 'In Progress' status
-  const jql = `project = "${jiraProjectKey}" AND issuetype = "${jiraIssueTypeName}" AND assignee = currentUser() AND status in ("To Do", "In Progress") ORDER BY created DESC`;
+  const jql = `project = "${jiraProjectKey}" AND issuetype = ${jiraIssueTypeName} AND status in ("To Do", "In Progress")`;
+  const fields = "summary,description,issuetype,key";
   
-  // In a real implementation, you would use `fetch` to call the Jira API.
-  // The following code is commented out but shows how you would do it.
-  
-  const url = `https://${jiraDomain}/rest/api/3/search?jql=${encodeURIComponent(jql)}`;
+  const url = `https://${jiraDomain}/rest/api/3/search?jql=${encodeURIComponent(jql)}&fields=${fields}`;
 
   try {
     const response = await fetch(url, {
@@ -68,7 +66,7 @@ export async function getJiraTicketsFromApi(): Promise<JiraTicket[]> {
     return data.issues.map((issue: any) => ({
         id: issue.key,
         title: issue.fields.summary,
-        description: issue.fields.description?.content[0]?.content[0]?.text || 'No description',
+        description: issue.fields.description?.content[0]?.content[0]?.text,
     }));
   } catch (error) {
     console.error("Error fetching from Jira API:", error);
