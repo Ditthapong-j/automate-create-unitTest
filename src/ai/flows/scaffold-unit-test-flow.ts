@@ -34,8 +34,7 @@ const scaffoldUnitTestFlow = ai.defineFlow(
     outputSchema: z.string(),
   },
   async (input) => {
-    const [fileContent, instructions, repoFileTree] = await Promise.all([
-      getFileContent(input.filePathToTest),
+    const [instructions, repoFileTree] = await Promise.all([
       getFileContent(INSTRUCTIONS_FILE_PATH).catch(() => {
         console.warn('Could not find copilot-instructions.md file. Proceeding without it.');
         return '';
@@ -50,17 +49,18 @@ const scaffoldUnitTestFlow = ai.defineFlow(
       tools: [fetchRepositoryFile],
       prompt: `
         You are an expert software engineer specializing in unit tests.
-        Your task is to generate a scaffold for a unit test file.
+        Your task is to analyze a Jira ticket and the repository's file structure to determine which file needs a unit test, and then generate a scaffold for that test.
 
         You have been provided with the following context:
         1. The details of a Jira ticket.
-        2. The content of the primary file that needs to be tested.
-        3. General instructions for creating tests.
-        4. A list of all files in the repository.
+        2. General instructions for creating tests.
+        3. A list of all files in the repository.
 
-        Your goal is to create a comprehensive, high-quality unit test scaffold.
+        **Your first step is to decide which file to test.** Based on the Jira ticket title and description, identify the most relevant file from the list of files in the repository.
+
+        Once you have identified the file, your goal is to create a comprehensive, high-quality unit test scaffold for it.
         To do this, you may need to understand the dependencies of the file being tested.
-        Use the 'fetchRepositoryFile' tool to read the contents of any other files from the repository that you need to see. For example, you might need to look at imported components, utility functions, or type definitions to write a complete and accurate test.
+        Use the 'fetchRepositoryFile' tool to read the contents of the file you are testing and any other files from the repository that you need to see (e.g., imported components, utility functions, or type definitions).
 
         The final output should be only the code content for the test file, without any surrounding markdown or explanations.
 
@@ -72,12 +72,6 @@ const scaffoldUnitTestFlow = ai.defineFlow(
         Jira Ticket ID: ${input.ticketId}
         Jira Ticket Title: ${input.ticketTitle}
         Jira Ticket Description: ${input.ticketDescription || 'No description provided.'}
-
-        File to test: ${input.filePathToTest}
-        Content of file to test:
-        \`\`\`
-        ${fileContent}
-        \`\`\`
 
         List of all files in the repository:
         ${repoFileTree.join('\n')}

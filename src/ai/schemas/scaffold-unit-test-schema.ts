@@ -11,7 +11,6 @@ export const ScaffoldUnitTestInputSchema = z.object({
     ticketTitle: z.string().describe('The title of the Jira ticket.'),
     ticketDescription: z.string().optional().describe('The description of the Jira ticket.'),
     branchName: z.string().describe('The name of the git branch.'),
-    filePathToTest: z.string().describe('The path to the file that needs a unit test.'),
   });
   
 export type ScaffoldUnitTestInput = z.infer<typeof ScaffoldUnitTestInputSchema>;

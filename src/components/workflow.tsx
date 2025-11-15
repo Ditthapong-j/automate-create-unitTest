@@ -30,14 +30,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { getJiraTickets } from "@/ai/flows/get-jira-tickets-flow";
 import type { JiraTicket } from "@/ai/schemas/jira-ticket-schema";
 import { scaffoldUnitTest } from "@/ai/flows/scaffold-unit-test-flow";
-import type { ScaffoldUnitTestInput } from "@/ai/schemas/scaffold-unit-test-schema";
 import { createPR } from "@/ai/flows/create-pr-flow";
 
 
@@ -106,7 +104,6 @@ export function Workflow() {
   const [jiraTickets, setJiraTickets] = useState<JiraTicket[]>([]);
   const [selectedJiraId, setSelectedJiraId] = useState("");
   const [jiraTicket, setJiraTicket] = useState<JiraTicket | null>(null);
-  const [filePathToTest, setFilePathToTest] = useState("");
   const [branchName, setBranchName] = useState("");
   const [testFileContent, setTestFileContent] = useState("");
   const [prUrl, setPrUrl] =useState("");
@@ -168,7 +165,6 @@ export function Workflow() {
     setSelectedJiraId("");
     setJiraTicket(null);
     setBranchName("");
-    setFilePathToTest("");
     setTestFileContent("");
     setPrUrl("");
   };
@@ -187,14 +183,13 @@ export function Workflow() {
                 setBranchName(`feature/${jiraTicket.id}-${formattedTitle}`);
                 setStep("scaffolding");
             }, 1500);
-        } else if (step === "scaffolding" && branchName && jiraTicket && filePathToTest) {
+        } else if (step === "scaffolding" && branchName && jiraTicket) {
             try {
                 const content = await scaffoldUnitTest({
                     ticketId: jiraTicket.id,
                     ticketTitle: jiraTicket.title,
                     ticketDescription: jiraTicket.description,
                     branchName: branchName,
-                    filePathToTest: filePathToTest,
                 });
                 setTestFileContent(content);
                 setStep("pr");
@@ -212,7 +207,7 @@ export function Workflow() {
     runWorkflow();
 
     return () => clearTimeout(timeoutId);
-  }, [step, jiraTicket, branchName, filePathToTest, toast]);
+  }, [step, jiraTicket, branchName, toast]);
 
   const getStatus = (currentStep: WorkflowStep, errorStep?: boolean): Status => {
     const stepOrder: WorkflowStep[] = ["idle", "loading_tickets", "selecting_ticket", "fetching", "branching", "scaffolding", "pr", "creating_pr", "done"];
@@ -312,12 +307,7 @@ export function Workflow() {
                     status={getStatus("scaffolding")}
                   >
                      <div className="flex flex-col gap-3">
-                        <Input 
-                            placeholder="Enter file path to test (e.g., src/components/button.tsx)"
-                            value={filePathToTest}
-                            onChange={(e) => setFilePathToTest(e.target.value)}
-                            disabled={step !== 'scaffolding'}
-                        />
+                        <p className="text-muted-foreground">The AI will determine the file to test based on the Jira ticket and generate the unit test code.</p>
                         {testFileContent && (
                           <pre className="font-code text-sm bg-black/30 p-4 rounded-md overflow-x-auto">
                             <code>{testFileContent}</code>
