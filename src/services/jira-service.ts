@@ -39,10 +39,10 @@ export async function getJiraTicketsFromApi(): Promise<JiraTicket[]> {
   }
 
   // JQL to get issues from a specific project, of a certain type, assigned to the current user, and in 'To Do' or 'In Progress' status
-  const jql = `project = "${jiraProjectKey}" AND issuetype = ${jiraIssueTypeName} AND status in ("To Do", "In Progress")`;
+  const jql = `project = "${jiraProjectKey}" AND issuetype = "${jiraIssueTypeName}"`;
   const fields = "summary,description,issuetype,key";
   
-  const url = `https://${jiraDomain}/rest/api/3/search?jql=${encodeURIComponent(jql)}&fields=${fields}`;
+  const url = `https://${jiraDomain}/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&fields=${fields}`;
 
   try {
     const response = await fetch(url, {
@@ -57,6 +57,7 @@ export async function getJiraTicketsFromApi(): Promise<JiraTicket[]> {
 
     if (!response.ok) {
         const errorText = await response.text();
+        console.log(response)
         console.error(`Failed to fetch Jira tickets: ${response.statusText}`, errorText);
         throw new Error(`Failed to fetch Jira tickets: ${response.statusText}`);
     }

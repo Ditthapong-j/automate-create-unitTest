@@ -36,6 +36,9 @@ import { useToast } from "@/hooks/use-toast";
 import { Icons } from "./icons";
 import { getJiraTickets } from "@/ai/flows/get-jira-tickets-flow";
 import type { JiraTicket } from "@/ai/schemas/jira-ticket-schema";
+import { scaffoldUnitTest } from "@/ai/flows/scaffold-unit-test-flow";
+import type { ScaffoldUnitTestInput } from "@/ai/schemas/scaffold-unit-test-schema";
+
 
 type WorkflowStep =
   | "idle"
@@ -152,29 +155,44 @@ export function Workflow() {
   };
 
   useEffect(() => {
-    let timeoutId: NodeJS.Timeout;
+    let timeoutId: NodeJS.Timeout | undefined;
 
-    if (step === "fetching") {
-        timeoutId = setTimeout(() => {
-            setStep("branching");
-        }, 500); // Short delay to show the "Jira Ticket Details" as running
-    } else if (step === "branching" && jiraTicket) {
-      timeoutId = setTimeout(() => {
-        const formattedTitle = jiraTicket.title.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
-        setBranchName(`feature/${jiraTicket.id}-${formattedTitle}`);
-        setStep("scaffolding");
-      }, 1500);
-    } else if (step === "scaffolding" && branchName) {
-      timeoutId = setTimeout(() => {
-        setTestFileContent(
-          `// ${branchName}.test.js\n\ndescribe('${jiraTicket?.title}', () => {\n  it('should render correctly', () => {\n    // Test implementation...\n    expect(true).toBe(true);\n  });\n\n  it('should handle user interactions', () => {\n    // Test implementation...\n  });\n});`
-        );
-        setStep("pr");
-      }, 1500);
-    }
+    const runWorkflow = async () => {
+        if (step === "fetching") {
+            timeoutId = setTimeout(() => {
+                setStep("branching");
+            }, 500); // Short delay to show the "Jira Ticket Details" as running
+        } else if (step === "branching" && jiraTicket) {
+            timeoutId = setTimeout(() => {
+                const formattedTitle = jiraTicket.title.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
+                setBranchName(`feature/${jiraTicket.id}-${formattedTitle}`);
+                setStep("scaffolding");
+            }, 1500);
+        } else if (step === "scaffolding" && branchName && jiraTicket) {
+            try {
+                const content = await scaffoldUnitTest({
+                    ticketId: jiraTicket.id,
+                    ticketTitle: jiraTicket.title,
+                    ticketDescription: jiraTicket.description,
+                    branchName: branchName,
+                });
+                setTestFileContent(content);
+                setStep("pr");
+            } catch (error) {
+                toast({
+                    title: "Error",
+                    description: "Failed to scaffold unit test.",
+                    variant: "destructive",
+                });
+                setStep("scaffolding"); // Stay on this step if it fails
+            }
+        }
+    };
+    
+    runWorkflow();
 
     return () => clearTimeout(timeoutId);
-  }, [step, jiraTicket, branchName]);
+  }, [step, jiraTicket, branchName, toast]);
 
   const getStatus = (currentStep: WorkflowStep): Status => {
     const stepOrder: WorkflowStep[] = ["idle", "loading_tickets", "selecting_ticket", "fetching", "branching", "scaffolding", "pr", "creating_pr", "done"];
