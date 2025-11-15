@@ -11,6 +11,7 @@ import {
   GitPullRequest,
   Loader,
   RefreshCw,
+  Ticket,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -22,14 +23,24 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { Icons } from "./icons";
+import { getJiraTickets } from "@/ai/flows/get-jira-tickets-flow";
+import type { JiraTicket } from "@/ai/schemas/jira-ticket-schema";
 
 type WorkflowStep =
   | "idle"
+  | "loading_tickets"
+  | "selecting_ticket"
   | "fetching"
   | "branching"
   | "scaffolding"
@@ -39,11 +50,6 @@ type WorkflowStep =
 
 type Status = "pending" | "running" | "done" | "error";
 
-interface JiraTicket {
-  id: string;
-  title: string;
-  description: string;
-}
 
 const StatusStep = ({
   icon,
@@ -93,7 +99,8 @@ const StatusStep = ({
 
 export function Workflow() {
   const [step, setStep] = useState<WorkflowStep>("idle");
-  const [jiraId, setJiraId] = useState("");
+  const [jiraTickets, setJiraTickets] = useState<JiraTicket[]>([]);
+  const [selectedJiraId, setSelectedJiraId] = useState("");
   const [jiraTicket, setJiraTicket] = useState<JiraTicket | null>(null);
   const [branchName, setBranchName] = useState("");
   const [testFileContent, setTestFileContent] = useState("");
@@ -101,18 +108,31 @@ export function Workflow() {
 
   const { toast } = useToast();
 
-  const handleFetchTicket = async () => {
-    if (!jiraId.trim()) {
+  const handleFetchTickets = async () => {
+    setStep("loading_tickets");
+    try {
+      const tickets = await getJiraTickets();
+      setJiraTickets(tickets);
+      setStep("selecting_ticket");
+    } catch (error) {
       toast({
         title: "Error",
-        description: "Please enter a Jira ticket ID.",
+        description: "Failed to fetch Jira tickets.",
         variant: "destructive",
       });
-      return;
+      setStep("idle");
     }
-    setStep("fetching");
   };
 
+  const handleTicketSelect = (ticketId: string) => {
+    const selectedTicket = jiraTickets.find(t => t.id === ticketId);
+    if (selectedTicket) {
+      setSelectedJiraId(ticketId);
+      setJiraTicket(selectedTicket);
+      setStep("fetching");
+    }
+  };
+  
   const handleCreatePR = async (provider: string) => {
     setStep("creating_pr");
     setTimeout(() => {
@@ -123,7 +143,8 @@ export function Workflow() {
 
   const handleReset = () => {
     setStep("idle");
-    setJiraId("");
+    setJiraTickets([]);
+    setSelectedJiraId("");
     setJiraTicket(null);
     setBranchName("");
     setTestFileContent("");
@@ -134,15 +155,9 @@ export function Workflow() {
     let timeoutId: NodeJS.Timeout;
 
     if (step === "fetching") {
-      timeoutId = setTimeout(() => {
-        const fakeTicket = {
-          id: jiraId.toUpperCase(),
-          title: "Implement New Login Button",
-          description: "As a user, I want a new login button on the homepage so I can access my account easily.",
-        };
-        setJiraTicket(fakeTicket);
-        setStep("branching");
-      }, 1500);
+        timeoutId = setTimeout(() => {
+            setStep("branching");
+        }, 500); // Short delay to show the "Jira Ticket Details" as running
     } else if (step === "branching" && jiraTicket) {
       timeoutId = setTimeout(() => {
         const formattedTitle = jiraTicket.title.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
@@ -159,10 +174,10 @@ export function Workflow() {
     }
 
     return () => clearTimeout(timeoutId);
-  }, [step, jiraTicket, jiraId, branchName]);
+  }, [step, jiraTicket, branchName]);
 
   const getStatus = (currentStep: WorkflowStep): Status => {
-    const stepOrder: WorkflowStep[] = ["idle", "fetching", "branching", "scaffolding", "pr", "creating_pr", "done"];
+    const stepOrder: WorkflowStep[] = ["idle", "loading_tickets", "selecting_ticket", "fetching", "branching", "scaffolding", "pr", "creating_pr", "done"];
     const currentIndex = stepOrder.indexOf(step);
     const targetIndex = stepOrder.indexOf(currentStep);
 
@@ -180,7 +195,7 @@ export function Workflow() {
           Development Workflow Automation
         </CardTitle>
         <CardDescription>
-          Enter a Jira ticket ID to start the automated workflow.
+          Select a Jira ticket to start the automated workflow.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -197,28 +212,37 @@ export function Workflow() {
           </div>
         ) : (
           <div className="flex flex-col gap-6">
-            <div className="flex w-full items-center space-x-2">
-              <Input
-                type="text"
-                placeholder="e.g., AP-123"
-                value={jiraId}
-                onChange={(e) => setJiraId(e.target.value)}
-                disabled={step !== "idle"}
-              />
-              <Button
-                onClick={handleFetchTicket}
-                disabled={step !== "idle"}
-                className="bg-primary/90 hover:bg-primary text-primary-foreground"
-              >
-                {step === "fetching" ? (
-                  <Loader className="animate-spin" />
-                ) : (
-                  "Fetch Ticket"
-                )}
-              </Button>
-            </div>
+            {step === 'idle' && (
+                <div className="flex w-full items-center justify-center">
+                    <Button
+                        onClick={handleFetchTickets}
+                        className="bg-primary/90 hover:bg-primary text-primary-foreground"
+                    >
+                        <Ticket className="mr-2" />
+                        Fetch Jira Tickets
+                    </Button>
+                </div>
+            )}
 
-            {step !== "idle" && (
+            {(step === 'loading_tickets' || step === 'selecting_ticket') && (
+                 <div className="flex w-full items-center space-x-2">
+                    <Select onValueChange={handleTicketSelect} disabled={step !== 'selecting_ticket'}>
+                        <SelectTrigger className="w-full">
+                            <SelectValue placeholder="Select a Jira ticket..." />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {jiraTickets.map(ticket => (
+                                <SelectItem key={ticket.id} value={ticket.id}>
+                                    <span className="font-medium">{ticket.id}</span>
+                                    <span className="text-muted-foreground ml-2">{ticket.title}</span>
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                 </div>
+            )}
+            
+            {step !== "idle" && step !== "loading_tickets" && step !== "selecting_ticket" && (
               <>
                 <Separator />
                 <div className="space-y-6">
