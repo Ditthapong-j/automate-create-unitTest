@@ -12,6 +12,7 @@ import {
   Loader,
   RefreshCw,
   Ticket,
+  PlayCircle,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -36,7 +37,10 @@ import { useToast } from "@/hooks/use-toast";
 import { getJiraTickets } from "@/ai/flows/get-jira-tickets-flow";
 import type { JiraTicket } from "@/ai/schemas/jira-ticket-schema";
 import { scaffoldUnitTest } from "@/ai/flows/scaffold-unit-test-flow";
+import type { ScaffoldUnitTestOutput } from "@/ai/schemas/scaffold-unit-test-schema";
 import { createPR } from "@/ai/flows/create-pr-flow";
+import { runUnitTests } from "@/services/test-runner-service";
+import type { TestRunResult } from "@/services/test-runner-service";
 
 
 type WorkflowStep =
@@ -46,6 +50,7 @@ type WorkflowStep =
   | "fetching"
   | "branching"
   | "scaffolding"
+  | "running_tests"
   | "pr"
   | "creating_pr"
   | "done";
@@ -105,7 +110,8 @@ export function Workflow() {
   const [selectedJiraId, setSelectedJiraId] = useState("");
   const [jiraTicket, setJiraTicket] = useState<JiraTicket | null>(null);
   const [branchName, setBranchName] = useState("");
-  const [testFileContent, setTestFileContent] = useState("");
+  const [testResult, setTestResult] = useState<ScaffoldUnitTestOutput | null>(null);
+  const [testRunResult, setTestRunResult] = useState<TestRunResult | null>(null);
   const [prUrl, setPrUrl] =useState("");
 
   const { toast } = useToast();
@@ -136,16 +142,87 @@ export function Workflow() {
   };
   
   const handleCreatePR = async () => {
-    if (!jiraTicket || !branchName || !testFileContent) return;
+    if (!jiraTicket || !branchName || !testResult) return;
     setStep("creating_pr");
     try {
+        // Build comprehensive test results section for PR body
+        let testResultsSection = '';
+        if (testRunResult) {
+          const statusEmoji = testRunResult.success ? '✅' : '❌';
+          testResultsSection = `\n\n## Test Results ${statusEmoji}\n\n`;
+          testResultsSection += `**Status:** ${testRunResult.success ? '✓ All tests passed' : '✗ Some tests failed'}\n`;
+          testResultsSection += `**Duration:** ${(testRunResult.duration / 1000).toFixed(2)}s\n`;
+          testResultsSection += `**Exit Code:** ${testRunResult.exitCode}\n`;
+          
+          if (testRunResult.testStats) {
+            testResultsSection += `\n### Test Statistics\n`;
+            testResultsSection += `| Metric | Count |\n`;
+            testResultsSection += `|--------|-------|\n`;
+            testResultsSection += `| Total | ${testRunResult.testStats.total} |\n`;
+            testResultsSection += `| ✓ Passed | ${testRunResult.testStats.passed} |\n`;
+            if (testRunResult.testStats.failed > 0) {
+              testResultsSection += `| ✗ Failed | ${testRunResult.testStats.failed} |\n`;
+            }
+            if (testRunResult.testStats.skipped > 0) {
+              testResultsSection += `| ⊘ Skipped | ${testRunResult.testStats.skipped} |\n`;
+            }
+          }
+          
+          if (testRunResult.coverage) {
+            const { lines, branches, functions, statements } = testRunResult.coverage;
+            testResultsSection += `\n### Code Coverage\n`;
+            testResultsSection += `| Metric | Coverage | Status |\n`;
+            testResultsSection += `|--------|----------|--------|\n`;
+            testResultsSection += `| Lines | ${lines.toFixed(1)}% | ${lines >= 80 ? '🟢 Good' : lines >= 60 ? '🟡 Fair' : '🔴 Low'} |\n`;
+            testResultsSection += `| Branches | ${branches.toFixed(1)}% | ${branches >= 80 ? '🟢 Good' : branches >= 60 ? '🟡 Fair' : '🔴 Low'} |\n`;
+            testResultsSection += `| Functions | ${functions.toFixed(1)}% | ${functions >= 80 ? '🟢 Good' : functions >= 60 ? '🟡 Fair' : '🔴 Low'} |\n`;
+            testResultsSection += `| Statements | ${statements.toFixed(1)}% | ${statements >= 80 ? '🟢 Good' : statements >= 60 ? '🟡 Fair' : '🔴 Low'} |\n`;
+            
+            // Add coverage warning if below 80%
+            const belowThreshold = [
+              { name: 'Lines', value: lines },
+              { name: 'Branches', value: branches },
+              { name: 'Functions', value: functions },
+              { name: 'Statements', value: statements },
+            ].filter(metric => metric.value < 80);
+            
+            if (belowThreshold.length > 0) {
+              testResultsSection += `\n> ⚠️ **Coverage Warning:** The following metrics are below 80% threshold:\n`;
+              belowThreshold.forEach(metric => {
+                testResultsSection += `> - ${metric.name}: ${metric.value.toFixed(1)}% (target: 80%+)\n`;
+              });
+              testResultsSection += `>\n> Please add more test cases to improve coverage.\n`;
+            } else {
+              testResultsSection += `\n> ✅ **Excellent Coverage:** All metrics meet or exceed 80% threshold!\n`;
+            }
+          }
+          
+          if (testRunResult.output) {
+            testResultsSection += `\n### Test Output\n\`\`\`\n${testRunResult.output}\n\`\`\`\n`;
+          }
+        }
+
         const url = await createPR({
           branchName,
-          filePath: `Test/${branchName.split('/')[1]}.test.ts`,
-          fileContent: testFileContent,
-          commitMessage: `feat(${jiraTicket.id}): add unit test for ${jiraTicket.title}`,
+          filePath: testResult.testFilePath,
+          fileContent: testResult.testFileContent,
+          commitMessage: `feat(${jiraTicket.id}): ${testResult.action === 'update' ? 'update' : 'add'} unit test for ${jiraTicket.title}`,
           prTitle: `[${jiraTicket.id}] ${jiraTicket.title}`,
-          prBody: `This PR introduces unit tests for the feature described in Jira ticket ${jiraTicket.id}.`,
+          prBody: `This PR ${testResult.action === 'update' ? 'updates' : 'introduces'} unit tests for the feature described in Jira ticket ${jiraTicket.id}.
+
+## Jira Ticket
+**ID:** ${jiraTicket.id}
+**Title:** ${jiraTicket.title}
+**Description:** ${jiraTicket.description}
+
+## Test Details
+- **Source File:** \`${testResult.sourceFilePath}\`
+- **Test File:** \`${testResult.testFilePath}\`
+- **Framework:** ${testResult.testFramework}
+- **Action:** ${testResult.action === 'create' ? '✨ Created new test file' : '🔄 Updated existing test file'}${testResultsSection}
+
+---
+*Generated automatically by AutoPilot 🤖*`,
           baseBranch: "main"
         });
         setPrUrl(url);
@@ -160,13 +237,77 @@ export function Workflow() {
     }
   };
 
+  const handleRunTests = async () => {
+    if (!testResult) return;
+    setStep("running_tests");
+    try {
+      toast({
+        title: "Running Tests",
+        description: `Testing ${testResult.testFilePath}`,
+      });
+
+      // Run the actual tests using the test runner service
+      const result = await runUnitTests(
+        testResult.testFilePath,
+        testResult.testFramework
+      );
+      
+      setTestRunResult(result);
+      
+      // Check coverage requirements
+      const hasLowCoverage = result.coverage && (
+        result.coverage.lines < 80 ||
+        result.coverage.branches < 80 ||
+        result.coverage.functions < 80 ||
+        result.coverage.statements < 80
+      );
+      
+      if (result.success) {
+        if (hasLowCoverage) {
+          toast({
+            title: "Tests Passed with Warning ⚠️",
+            description: "Some coverage metrics are below 80% threshold",
+            variant: "destructive",
+          });
+        } else {
+          toast({
+            title: "Tests Passed ✓",
+            description: `All tests completed successfully in ${(result.duration / 1000).toFixed(1)}s`,
+          });
+        }
+      } else {
+        toast({
+          title: "Tests Failed",
+          description: "Some tests failed. Check the output for details.",
+          variant: "destructive",
+        });
+      }
+      
+      setStep("pr");
+    } catch (error) {
+      setTestRunResult({
+        success: false,
+        output: `Test execution failed: ${error}`,
+        exitCode: 1,
+        duration: 0,
+      });
+      toast({
+        title: "Test Execution Error",
+        description: `${error}`,
+        variant: "destructive",
+      });
+      setStep("pr");
+    }
+  };
+
   const handleReset = () => {
     setStep("idle");
     setJiraTickets([]);
     setSelectedJiraId("");
     setJiraTicket(null);
     setBranchName("");
-    setTestFileContent("");
+    setTestResult(null);
+    setTestRunResult(null);
     setPrUrl("");
   };
 
@@ -186,14 +327,14 @@ export function Workflow() {
             }, 1500);
         } else if (step === "scaffolding" && branchName && jiraTicket) {
             try {
-                const content = await scaffoldUnitTest({
+                const result = await scaffoldUnitTest({
                     ticketId: jiraTicket.id,
                     ticketTitle: jiraTicket.title,
                     ticketDescription: jiraTicket.description,
                     branchName: branchName,
                 });
-                setTestFileContent(content);
-                setStep("pr");
+                setTestResult(result);
+                setStep("running_tests");
             } catch (error) {
                 toast({
                     title: "Error",
@@ -202,6 +343,9 @@ export function Workflow() {
                 });
                 setStep("scaffolding"); // Stay on this step if it fails
             }
+        } else if (step === "running_tests" && testResult) {
+            // Auto-run tests
+            handleRunTests();
         }
     };
     
@@ -211,7 +355,7 @@ export function Workflow() {
   }, [step, jiraTicket, branchName, toast]);
 
   const getStatus = (currentStep: WorkflowStep, errorStep?: boolean): Status => {
-    const stepOrder: WorkflowStep[] = ["idle", "loading_tickets", "selecting_ticket", "fetching", "branching", "scaffolding", "pr", "creating_pr", "done"];
+    const stepOrder: WorkflowStep[] = ["idle", "loading_tickets", "selecting_ticket", "fetching", "branching", "scaffolding", "running_tests", "pr", "creating_pr", "done"];
     const currentIndex = stepOrder.indexOf(step);
     const targetIndex = stepOrder.indexOf(currentStep);
 
@@ -309,12 +453,122 @@ export function Workflow() {
                   >
                      <div className="flex flex-col gap-3">
                         <p className="text-muted-foreground">The AI will determine the file to test based on the Jira ticket and generate the unit test code.</p>
-                        {testFileContent && (
-                          <pre className="font-code text-sm bg-black/30 p-4 rounded-md overflow-x-auto">
-                            <code>{testFileContent}</code>
-                          </pre>
+                        {testResult && (
+                          <>
+                            <div className="flex flex-wrap gap-2 text-xs">
+                              <span className="bg-accent/10 text-accent px-2 py-1 rounded">
+                                {testResult.action === 'create' ? '✨ New Test' : '🔄 Update Test'}
+                              </span>
+                              <span className="bg-primary/10 text-primary px-2 py-1 rounded">
+                                {testResult.testFramework}
+                              </span>
+                            </div>
+                            <div className="space-y-1 text-sm">
+                              <p><span className="text-muted-foreground">Source:</span> <code className="font-mono text-accent bg-accent/10 px-1.5 py-0.5 rounded">{testResult.sourceFilePath}</code></p>
+                              <p><span className="text-muted-foreground">Test:</span> <code className="font-mono text-accent bg-accent/10 px-1.5 py-0.5 rounded">{testResult.testFilePath}</code></p>
+                            </div>
+                            <pre className="font-code text-sm bg-black/30 p-4 rounded-md overflow-x-auto max-h-64">
+                              <code>{testResult.testFileContent}</code>
+                            </pre>
+                          </>
                         )}
                      </div>
+                  </StatusStep>
+
+                  <StatusStep
+                    icon={<PlayCircle className="text-accent" />}
+                    title="Run Unit Tests"
+                    status={step === "running_tests" ? "running" : getStatus("running_tests")}
+                  >
+                    <div className="flex flex-col gap-3">
+                      <p className="text-muted-foreground">
+                        Executing tests to verify everything works correctly before creating PR.
+                      </p>
+                      {testRunResult && (
+                        <>
+                          <div className={cn(
+                            "p-3 rounded-md border",
+                            testRunResult.success 
+                              ? "bg-green-500/10 border-green-500/30 text-green-400" 
+                              : "bg-red-500/10 border-red-500/30 text-red-400"
+                          )}>
+                            <div className="flex items-center gap-2 font-medium mb-2">
+                              {testRunResult.success ? (
+                                <>
+                                  <CheckCircle2 className="h-5 w-5" />
+                                  <span>Tests Passed</span>
+                                </>
+                              ) : (
+                                <>
+                                  <AlertCircle className="h-5 w-5" />
+                                  <span>Tests Failed</span>
+                                </>
+                              )}
+                            </div>
+                            
+                            {testRunResult.testStats && (
+                              <div className="flex gap-4 text-xs mb-2">
+                                <span>✓ {testRunResult.testStats.passed} passed</span>
+                                {testRunResult.testStats.failed > 0 && (
+                                  <span className="text-red-400">✗ {testRunResult.testStats.failed} failed</span>
+                                )}
+                                {testRunResult.testStats.skipped > 0 && (
+                                  <span className="text-yellow-400">⊘ {testRunResult.testStats.skipped} skipped</span>
+                                )}
+                                <span>Total: {testRunResult.testStats.total}</span>
+                              </div>
+                            )}
+                            
+                            <pre className="font-code text-xs overflow-x-auto mb-3">
+                              {testRunResult.output}
+                            </pre>
+                          </div>
+                          
+                          {testRunResult.coverage && (
+                            <div className="bg-card/50 border border-border rounded-md p-3">
+                              <div className="flex items-center gap-2 font-medium text-sm mb-3">
+                                <span className="text-accent">📊 Code Coverage</span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-3">
+                                {[
+                                  { label: 'Lines', value: testRunResult.coverage.lines },
+                                  { label: 'Branches', value: testRunResult.coverage.branches },
+                                  { label: 'Functions', value: testRunResult.coverage.functions },
+                                  { label: 'Statements', value: testRunResult.coverage.statements },
+                                ].map(({ label, value }) => (
+                                  <div key={label} className="space-y-1">
+                                    <div className="flex justify-between text-xs">
+                                      <span className="text-muted-foreground">{label}</span>
+                                      <span className={cn(
+                                        "font-mono font-medium",
+                                        value >= 80 ? "text-green-400" : value >= 60 ? "text-yellow-400" : "text-red-400"
+                                      )}>
+                                        {value.toFixed(1)}%
+                                      </span>
+                                    </div>
+                                    <div className="h-1.5 bg-muted rounded-full overflow-hidden">
+                                      <div 
+                                        className={cn(
+                                          "h-full transition-all",
+                                          value >= 80 ? "bg-green-500" : value >= 60 ? "bg-yellow-500" : "bg-red-500"
+                                        )}
+                                        style={{ width: `${value}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      )}
+                      {step === "running_tests" && !testRunResult && (
+                        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                          <Loader className="h-4 w-4 animate-spin" />
+                          <span>Running tests with coverage analysis...</span>
+                        </div>
+                      )}
+                    </div>
                   </StatusStep>
 
                   <StatusStep
@@ -325,8 +579,37 @@ export function Workflow() {
                     {(step === 'pr' || step === 'creating_pr') && (
                        <div className="flex flex-col gap-3">
                         <p className="text-muted-foreground">Creates a pull request targeting the <code className="font-mono text-accent bg-accent/10 px-1.5 py-0.5 rounded">main</code> branch.</p>
+                        
+                        {testRunResult && (
+                          <div className={cn(
+                            "p-2 rounded text-xs",
+                            testRunResult.success 
+                              ? "bg-green-500/10 text-green-400" 
+                              : "bg-yellow-500/10 text-yellow-400"
+                          )}>
+                            {testRunResult.success ? (
+                              testRunResult.coverage && (
+                                testRunResult.coverage.lines >= 80 &&
+                                testRunResult.coverage.branches >= 80 &&
+                                testRunResult.coverage.functions >= 80 &&
+                                testRunResult.coverage.statements >= 80
+                              ) ? (
+                                <span>✓ Tests passed with 80%+ coverage - Ready to create PR</span>
+                              ) : (
+                                <span className="text-yellow-400">⚠ Tests passed but coverage below 80% - Consider adding more tests</span>
+                              )
+                            ) : (
+                              <span>⚠ Tests failed - You can still create PR for review</span>
+                            )}
+                          </div>
+                        )}
+                        
                         <div className="flex flex-wrap gap-2">
-                            <Button onClick={handleCreatePR} disabled={step === 'creating_pr'}>
+                            <Button 
+                              onClick={handleCreatePR} 
+                              disabled={step === 'creating_pr'}
+                              variant={testRunResult?.success === false ? "outline" : "default"}
+                            >
                                 Create Pull Request
                             </Button>
                         </div>

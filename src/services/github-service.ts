@@ -16,18 +16,6 @@ async function getGitHubHeaders() {
     };
 }
 
-async function getGitHubPRHeaders() {
-    const token = process.env.GITHUB_PR_TOKEN;
-    if (!token) {
-        throw new Error("GitHub token is not configured in environment variables.");
-    }
-    return {
-        'Authorization': `Bearer ${token}`,
-        'Accept': 'application/vnd.github.v3+json',
-        'X-GitHub-Api-Version': '2022-11-28'
-    };
-}
-
 async function getRepoDetails() {
     const owner = process.env.GITHUB_USERNAME;
     const repo = process.env.GITHUB_REPO;
@@ -76,6 +64,34 @@ export async function getFileContent(filePath: string): Promise<string> {
     }
     // If you expect directories, you might want to handle this differently.
     // For now, we return an empty string if there's no content.
+    return '';
+}
+
+/**
+ * Fetch file content from a specific GitHub repository
+ * @param owner - Repository owner (e.g., 'gofive')
+ * @param repo - Repository name (e.g., 'venio-api')
+ * @param filePath - Path to the file (e.g., '.github/agents/UnitsTest.agent.md')
+ * @param branch - Branch name (default: 'main')
+ */
+export async function getFileContentFromRepo(
+    owner: string,
+    repo: string,
+    filePath: string,
+    branch: string = 'main'
+): Promise<string> {
+    const headers = await getGitHubHeaders();
+    const url = `${GITHUB_API_BASE}/repos/${owner}/${repo}/contents/${filePath}?ref=${branch}`;
+
+    const response = await fetch(url, { headers });
+    if (!response.ok) {
+        throw new Error(`Failed to fetch file from ${owner}/${repo}: ${response.statusText}`);
+    }
+
+    const data = await response.json();
+    if (data.content) {
+        return Buffer.from(data.content, 'base64').toString('utf-8');
+    }
     return '';
 }
 
