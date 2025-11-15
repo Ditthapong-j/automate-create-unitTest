@@ -179,7 +179,7 @@ export async function createPullRequest({
     body: string;
 }): Promise<string> {
     const { owner, repo } = await getRepoDetails();
-    const headers = await getGitHubPRHeaders();
+    const headers = await getGitHubHeaders();
 
     const response = await fetch(`${GITHUB_API_BASE}/repos/${owner}/${repo}/pulls`, {
         method: 'POST',

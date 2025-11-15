@@ -197,7 +197,7 @@ export function Workflow() {
             } catch (error) {
                 toast({
                     title: "Error",
-                    description: "Failed to scaffold unit test. Check the file path and your GitHub token.",
+                    description: `${error}`,
                     variant: "destructive",
                 });
                 setStep("scaffolding"); // Stay on this step if it fails
