@@ -16,6 +16,18 @@ async function getGitHubHeaders() {
     };
 }
 
+async function getGitHubPRHeaders() {
+    const token = process.env.GITHUB_PR_TOKEN;
+    if (!token) {
+        throw new Error("GitHub token is not configured in environment variables.");
+    }
+    return {
+        'Authorization': `Bearer ${token}`,
+        'Accept': 'application/vnd.github.v3+json',
+        'X-GitHub-Api-Version': '2022-11-28'
+    };
+}
+
 async function getRepoDetails() {
     const owner = process.env.GITHUB_USERNAME;
     const repo = process.env.GITHUB_REPO;
@@ -167,7 +179,7 @@ export async function createPullRequest({
     body: string;
 }): Promise<string> {
     const { owner, repo } = await getRepoDetails();
-    const headers = await getGitHubHeaders();
+    const headers = await getGitHubPRHeaders();
 
     const response = await fetch(`${GITHUB_API_BASE}/repos/${owner}/${repo}/pulls`, {
         method: 'POST',
@@ -176,7 +188,9 @@ export async function createPullRequest({
     });
 
     if (!response.ok) {
-        throw new Error(`Failed to create pull request: ${await response.text()}`);
+        const errorBody = await response.text();
+        console.error(errorBody);
+        throw new Error(`Failed to create pull request ${response.status}: ${errorBody}`);
     }
 
     const data = await response.json();

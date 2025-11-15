@@ -140,19 +140,20 @@ export function Workflow() {
     setStep("creating_pr");
     try {
         const url = await createPR({
-            branchName,
-            filePath: `Test/${branchName.split('/')[1]}.test.ts`,
-            fileContent: testFileContent,
-            commitMessage: `feat(${jiraTicket.id}): add unit test for ${jiraTicket.title}`,
-            prTitle: `[${jiraTicket.id}] ${jiraTicket.title}`,
-            prBody: `This PR introduces unit tests for the feature described in Jira ticket ${jiraTicket.id}.`,
+          branchName,
+          filePath: `Test/${branchName.split('/')[1]}.test.ts`,
+          fileContent: testFileContent,
+          commitMessage: `feat(${jiraTicket.id}): add unit test for ${jiraTicket.title}`,
+          prTitle: `[${jiraTicket.id}] ${jiraTicket.title}`,
+          prBody: `This PR introduces unit tests for the feature described in Jira ticket ${jiraTicket.id}.`,
+          baseBranch: "main"
         });
         setPrUrl(url);
         setStep("done");
     } catch (error) {
         toast({
             title: "Error Creating PR",
-            description: "Failed to create pull request. Please check your GitHub credentials.",
+            description: `${error}`,
             variant: "destructive",
         });
         setStep("pr");
