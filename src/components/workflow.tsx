@@ -144,7 +144,7 @@ export function Workflow() {
     try {
         const url = await createPR({
             branchName,
-            filePath: `tests/${branchName.split('/')[1]}.test.ts`,
+            filePath: `Test/${branchName.split('/')[1]}.test.ts`,
             fileContent: testFileContent,
             commitMessage: `feat(${jiraTicket.id}): add unit test for ${jiraTicket.title}`,
             prTitle: `[${jiraTicket.id}] ${jiraTicket.title}`,
