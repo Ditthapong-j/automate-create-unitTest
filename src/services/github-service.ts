@@ -25,6 +25,28 @@ async function getRepoDetails() {
     return { owner, repo };
 }
 
+export async function getRepoFileTree(): Promise<string[]> {
+    const { owner, repo } = await getRepoDetails();
+    const headers = await getGitHubHeaders();
+    const branch = 'main'; // Or get dynamically if needed
+
+    const refResponse = await fetch(`${GITHUB_API_BASE}/repos/${owner}/${repo}/git/ref/heads/${branch}`, { headers });
+    if (!refResponse.ok) throw new Error(`Failed to get ref for ${branch}`);
+    const refData = await refResponse.json();
+    const treeSha = refData.object.sha;
+
+    const treeResponse = await fetch(`${GITHUB_API_BASE}/repos/${owner}/${repo}/git/trees/${treeSha}?recursive=1`, { headers });
+    if (!treeResponse.ok) {
+        throw new Error(`Failed to fetch file tree: ${treeResponse.statusText}`);
+    }
+
+    const treeData = await treeResponse.json();
+    return treeData.tree
+        .filter((node: any) => node.type === 'blob')
+        .map((node: any) => node.path);
+}
+
+
 export async function getFileContent(filePath: string): Promise<string> {
     const { owner, repo } = await getRepoDetails();
     const headers = await getGitHubHeaders();
@@ -36,7 +58,13 @@ export async function getFileContent(filePath: string): Promise<string> {
     }
 
     const data = await response.json();
-    return Buffer.from(data.content, 'base64').toString('utf-8');
+    // Handle cases where the path is a directory or content is not available
+    if (data.content) {
+        return Buffer.from(data.content, 'base64').toString('utf-8');
+    }
+    // If you expect directories, you might want to handle this differently.
+    // For now, we return an empty string if there's no content.
+    return '';
 }
 
 export async function createCommit({
