@@ -13,6 +13,12 @@ import {
   RefreshCw,
   Ticket,
   PlayCircle,
+  Edit3,
+  RotateCcw,
+  History,
+  Copy,
+  Check,
+  Download,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -32,8 +38,25 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
+import { Progress } from "@/components/ui/progress";
 import { getJiraTickets } from "@/ai/flows/get-jira-tickets-flow";
 import type { JiraTicket } from "@/ai/schemas/jira-ticket-schema";
 import { scaffoldUnitTest } from "@/ai/flows/scaffold-unit-test-flow";
@@ -113,14 +136,102 @@ export function Workflow() {
   const [testResult, setTestResult] = useState<ScaffoldUnitTestOutput | null>(null);
   const [testRunResult, setTestRunResult] = useState<TestRunResult | null>(null);
   const [prUrl, setPrUrl] =useState("");
+  
+  // NEW: State for editing and regenerating tests
+  const [editedTestCode, setEditedTestCode] = useState("");
+  const [isEditing, setIsEditing] = useState(false);
+  const [testHistory, setTestHistory] = useState<Array<{
+    version: number;
+    content: string;
+    timestamp: Date;
+    regenerated?: boolean;
+  }>>([]);
+  const [isRegenerating, setIsRegenerating] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [searchQuery, setSearchQuery] = useState("");
 
   const { toast } = useToast();
 
+  // Filter tickets based on search query
+  const filteredTickets = useMemo(() => {
+    if (!searchQuery.trim()) return jiraTickets;
+    const query = searchQuery.toLowerCase();
+    return jiraTickets.filter(ticket => 
+      ticket.id.toLowerCase().includes(query) ||
+      ticket.title.toLowerCase().includes(query) ||
+      (ticket.description && ticket.description.toLowerCase().includes(query))
+    );
+  }, [jiraTickets, searchQuery]);
+
+  // Save workflow to localStorage
+  useEffect(() => {
+    if (step !== "idle" && step !== "done") {
+      const draftState = {
+        step,
+        selectedJiraId,
+        jiraTicket,
+        branchName,
+        testResult,
+        testRunResult,
+        progress,
+        savedAt: new Date().toISOString(),
+      };
+      localStorage.setItem("workflow-draft", JSON.stringify(draftState));
+    }
+  }, [step, selectedJiraId, jiraTicket, branchName, testResult, testRunResult, progress]);
+
+  // Load workflow from localStorage on mount
+  useEffect(() => {
+    const savedDraft = localStorage.getItem("workflow-draft");
+    if (savedDraft) {
+      try {
+        const draft = JSON.parse(savedDraft);
+        const savedTime = new Date(draft.savedAt);
+        const now = new Date();
+        const hoursDiff = (now.getTime() - savedTime.getTime()) / (1000 * 60 * 60);
+        
+        // Only restore if saved within last 24 hours
+        if (hoursDiff < 24) {
+          toast({
+            title: "Draft Found",
+            description: `Found a workflow draft from ${savedTime.toLocaleString()}. Would you like to restore it?`,
+            action: (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setStep(draft.step);
+                  setSelectedJiraId(draft.selectedJiraId || "");
+                  setJiraTicket(draft.jiraTicket || null);
+                  setBranchName(draft.branchName || "");
+                  setTestResult(draft.testResult || null);
+                  setTestRunResult(draft.testRunResult || null);
+                  setProgress(draft.progress || 0);
+                  toast({
+                    title: "Draft Restored",
+                    description: "Your previous workflow has been restored.",
+                  });
+                }}
+              >
+                Restore
+              </Button>
+            ),
+          });
+        }
+      } catch (error) {
+        console.error("Failed to load draft:", error);
+      }
+    }
+  }, []);
+
   const handleFetchTickets = async () => {
     setStep("loading_tickets");
+    setProgress(10);
     try {
       const tickets = await getJiraTickets();
       setJiraTickets(tickets);
+      setProgress(100);
       setStep("selecting_ticket");
     } catch (error) {
       toast({
@@ -128,6 +239,7 @@ export function Workflow() {
         description: "Failed to fetch Jira tickets. Check your credentials in the .env file.",
         variant: "destructive",
       });
+      setProgress(0);
       setStep("idle");
     }
   };
@@ -137,6 +249,7 @@ export function Workflow() {
     if (selectedTicket) {
       setSelectedJiraId(ticketId);
       setJiraTicket(selectedTicket);
+      setProgress(15);
       setStep("fetching");
     }
   };
@@ -144,6 +257,7 @@ export function Workflow() {
   const handleCreatePR = async () => {
     if (!jiraTicket || !branchName || !testResult) return;
     setStep("creating_pr");
+    setProgress(95);
     try {
         // Build comprehensive test results section for PR body
         let testResultsSection = '';
@@ -222,11 +336,14 @@ export function Workflow() {
 - **Action:** ${testResult.action === 'create' ? '✨ Created new test file' : '🔄 Updated existing test file'}${testResultsSection}
 
 ---
-*Generated automatically by AutoPilot 🤖*`,
+*Generated automatically by cUnitsTest 🤖*`,
           baseBranch: "main"
         });
         setPrUrl(url);
+        setProgress(100);
         setStep("done");
+        // Clear draft on successful completion
+        localStorage.removeItem("workflow-draft");
     } catch (error) {
         toast({
             title: "Error Creating PR",
@@ -309,6 +426,256 @@ export function Workflow() {
     setTestResult(null);
     setTestRunResult(null);
     setPrUrl("");
+    // Reset new states
+    setEditedTestCode("");
+    setIsEditing(false);
+    setTestHistory([]);
+    setIsRegenerating(false);
+    setShowHistory(false);
+    setCopiedCode(false);
+    setProgress(0);
+    // Clear localStorage draft
+    localStorage.removeItem("workflow-draft");
+  };
+
+  // NEW: Copy to clipboard
+  const handleCopyCode = async () => {
+    if (!testResult) return;
+    
+    try {
+      await navigator.clipboard.writeText(testResult.testFileContent);
+      setCopiedCode(true);
+      
+      toast({
+        title: "Copied!",
+        description: "Test code copied to clipboard",
+      });
+      
+      // Reset icon after 2 seconds
+      setTimeout(() => setCopiedCode(false), 2000);
+    } catch (error) {
+      toast({
+        title: "Copy Failed",
+        description: "Failed to copy to clipboard",
+        variant: "destructive",
+      });
+    }
+  };
+
+  // NEW: Export test results
+  const handleExportResults = (format: 'json' | 'markdown') => {
+    if (!testResult || !testRunResult) {
+      toast({
+        title: "No Results",
+        description: "No test results available to export",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const timestamp = new Date().toISOString();
+    let content = '';
+    let filename = '';
+    let mimeType = '';
+
+    if (format === 'json') {
+      const exportData = {
+        timestamp,
+        jiraTicket: jiraTicket ? {
+          id: jiraTicket.id,
+          title: jiraTicket.title,
+          description: jiraTicket.description,
+        } : null,
+        branchName,
+        testFile: {
+          path: testResult.testFilePath,
+          framework: testResult.testFramework,
+          action: testResult.action,
+        },
+        testResults: {
+          success: testRunResult.success,
+          duration: testRunResult.duration,
+          exitCode: testRunResult.exitCode,
+          stats: testRunResult.testStats,
+          coverage: testRunResult.coverage,
+        },
+      };
+      content = JSON.stringify(exportData, null, 2);
+      filename = `test-results-${jiraTicket?.id || 'export'}-${Date.now()}.json`;
+      mimeType = 'application/json';
+    } else {
+      // Markdown format
+      content = `# Test Results Report\n\n`;
+      content += `**Generated:** ${new Date(timestamp).toLocaleString()}\n\n`;
+      
+      if (jiraTicket) {
+        content += `## Jira Ticket\n`;
+        content += `- **ID:** ${jiraTicket.id}\n`;
+        content += `- **Title:** ${jiraTicket.title}\n`;
+        content += `- **Description:** ${jiraTicket.description}\n\n`;
+      }
+      
+      content += `## Test Configuration\n`;
+      content += `- **Branch:** \`${branchName}\`\n`;
+      content += `- **Test File:** \`${testResult.testFilePath}\`\n`;
+      content += `- **Source File:** \`${testResult.sourceFilePath}\`\n`;
+      content += `- **Framework:** ${testResult.testFramework}\n`;
+      content += `- **Action:** ${testResult.action}\n\n`;
+      
+      content += `## Test Execution\n`;
+      content += `- **Status:** ${testRunResult.success ? '✅ Passed' : '❌ Failed'}\n`;
+      content += `- **Duration:** ${(testRunResult.duration / 1000).toFixed(2)}s\n`;
+      content += `- **Exit Code:** ${testRunResult.exitCode}\n\n`;
+      
+      if (testRunResult.testStats) {
+        content += `### Statistics\n`;
+        content += `| Metric | Count |\n`;
+        content += `|--------|-------|\n`;
+        content += `| Total | ${testRunResult.testStats.total} |\n`;
+        content += `| Passed | ${testRunResult.testStats.passed} |\n`;
+        content += `| Failed | ${testRunResult.testStats.failed} |\n`;
+        content += `| Skipped | ${testRunResult.testStats.skipped} |\n\n`;
+      }
+      
+      if (testRunResult.coverage) {
+        content += `### Coverage\n`;
+        content += `| Metric | Coverage |\n`;
+        content += `|--------|----------|\n`;
+        content += `| Lines | ${testRunResult.coverage.lines.toFixed(2)}% |\n`;
+        content += `| Branches | ${testRunResult.coverage.branches.toFixed(2)}% |\n`;
+        content += `| Functions | ${testRunResult.coverage.functions.toFixed(2)}% |\n`;
+        content += `| Statements | ${testRunResult.coverage.statements.toFixed(2)}% |\n\n`;
+      }
+      
+      if (testRunResult.output) {
+        content += `### Output\n\`\`\`\n${testRunResult.output}\n\`\`\`\n`;
+      }
+      
+      filename = `test-results-${jiraTicket?.id || 'export'}-${Date.now()}.md`;
+      mimeType = 'text/markdown';
+    }
+
+    // Create download
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    toast({
+      title: "Export Successful",
+      description: `Test results exported as ${format.toUpperCase()}`,
+    });
+  };
+
+  // NEW: Handle editing test code
+  const handleSaveEdit = () => {
+    if (!testResult) return;
+    
+    // Save current version to history before updating
+    setTestHistory(prev => [
+      ...prev,
+      {
+        version: prev.length + 1,
+        content: testResult.testFileContent,
+        timestamp: new Date(),
+      }
+    ]);
+    
+    // Update test result with edited content
+    setTestResult({
+      ...testResult,
+      testFileContent: editedTestCode,
+    });
+    
+    setIsEditing(false);
+    
+    toast({
+      title: "Test Code Updated",
+      description: "Your changes have been saved. Remember to run tests again.",
+    });
+  };
+
+  const handleStartEdit = () => {
+    if (!testResult) return;
+    setEditedTestCode(testResult.testFileContent);
+    setIsEditing(true);
+  };
+
+  const handleCancelEdit = () => {
+    setIsEditing(false);
+    setEditedTestCode("");
+  };
+
+  // NEW: Handle regenerating test
+  const handleRegenerateTest = async () => {
+    if (!jiraTicket || !branchName || !testResult) return;
+    
+    setIsRegenerating(true);
+    
+    try {
+      // Save current version to history
+      setTestHistory(prev => [
+        ...prev,
+        {
+          version: prev.length + 1,
+          content: testResult.testFileContent,
+          timestamp: new Date(),
+          regenerated: true,
+        }
+      ]);
+      
+      toast({
+        title: "Regenerating Tests",
+        description: "AI is creating a new version...",
+      });
+      
+      // Call scaffold API again
+      const result = await scaffoldUnitTest({
+        ticketId: jiraTicket.id,
+        ticketTitle: jiraTicket.title,
+        ticketDescription: jiraTicket.description,
+        branchName: branchName,
+      });
+      
+      setTestResult(result);
+      setTestRunResult(null); // Clear previous test results
+      
+      toast({
+        title: "Tests Regenerated",
+        description: "New test version created. Review and run tests again.",
+      });
+    } catch (error) {
+      toast({
+        title: "Regeneration Failed",
+        description: `${error}`,
+        variant: "destructive",
+      });
+    } finally {
+      setIsRegenerating(false);
+    }
+  };
+
+  // NEW: Restore from history
+  const handleRestoreVersion = (content: string, version: number) => {
+    if (!testResult) return;
+    
+    setTestResult({
+      ...testResult,
+      testFileContent: content,
+    });
+    
+    setShowHistory(false);
+    setTestRunResult(null); // Clear test results when restoring
+    
+    toast({
+      title: "Version Restored",
+      description: `Restored to version ${version}. Remember to run tests again.`,
+    });
   };
 
   useEffect(() => {
@@ -316,16 +683,20 @@ export function Workflow() {
 
     const runWorkflow = async () => {
         if (step === "fetching") {
+            setProgress(20);
             timeoutId = setTimeout(() => {
                 setStep("branching");
             }, 500); // Short delay to show the "Jira Ticket Details" as running
         } else if (step === "branching" && jiraTicket) {
+            setProgress(30);
             timeoutId = setTimeout(() => {
                 const formattedTitle = jiraTicket.title.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
                 setBranchName(`feature/${jiraTicket.id}-${formattedTitle}`);
+                setProgress(40);
                 setStep("scaffolding");
             }, 1500);
         } else if (step === "scaffolding" && branchName && jiraTicket) {
+            setProgress(50);
             try {
                 const result = await scaffoldUnitTest({
                     ticketId: jiraTicket.id,
@@ -334,6 +705,7 @@ export function Workflow() {
                     branchName: branchName,
                 });
                 setTestResult(result);
+                setProgress(70);
                 setStep("running_tests");
             } catch (error) {
                 toast({
@@ -341,11 +713,17 @@ export function Workflow() {
                     description: `${error}`,
                     variant: "destructive",
                 });
+                setProgress(0);
                 setStep("scaffolding"); // Stay on this step if it fails
             }
         } else if (step === "running_tests" && testResult) {
+            setProgress(80);
             // Auto-run tests
             handleRunTests();
+        } else if (step === "pr") {
+            setProgress(90);
+        } else if (step === "done") {
+            setProgress(100);
         }
     };
     
@@ -377,6 +755,15 @@ export function Workflow() {
         <CardDescription>
           Select a Jira ticket to start the automated workflow.
         </CardDescription>
+        {showWorkflow && progress > 0 && progress < 100 && (
+          <div className="mt-4 space-y-2">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>Progress</span>
+              <span className="font-mono font-medium">{progress}%</span>
+            </div>
+            <Progress value={progress} className="h-2" />
+          </div>
+        )}
       </CardHeader>
       <CardContent>
         {isFinished ? (
@@ -405,13 +792,35 @@ export function Workflow() {
             )}
 
             {(step === 'loading_tickets' || step === 'selecting_ticket') && (
-                 <div className="flex w-full items-center space-x-2">
+                 <div className="space-y-3">
+                    {step === 'selecting_ticket' && jiraTickets.length > 0 && (
+                      <div className="relative">
+                        <Input
+                          type="text"
+                          placeholder="Search tickets by ID, title, or description..."
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          className="w-full"
+                        />
+                        {searchQuery && (
+                          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+                            {filteredTickets.length} of {jiraTickets.length}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <Select onValueChange={handleTicketSelect} disabled={step !== 'selecting_ticket'}>
                         <SelectTrigger className="w-full">
-                            <SelectValue placeholder="Select a Jira ticket..." />
+                            <SelectValue placeholder={
+                              step === 'loading_tickets' 
+                                ? "Loading tickets..." 
+                                : filteredTickets.length === 0 
+                                ? "No tickets found" 
+                                : "Select a Jira ticket..."
+                            } />
                         </SelectTrigger>
                         <SelectContent>
-                            {jiraTickets.map(ticket => (
+                            {filteredTickets.map(ticket => (
                                 <SelectItem key={ticket.id} value={ticket.id}>
                                     <span className="font-medium">{ticket.id}</span>
                                     <span className="text-muted-foreground ml-2">{ticket.title}</span>
@@ -462,14 +871,143 @@ export function Workflow() {
                               <span className="bg-primary/10 text-primary px-2 py-1 rounded">
                                 {testResult.testFramework}
                               </span>
+                              {testHistory.length > 0 && (
+                                <span className="bg-blue-500/10 text-blue-400 px-2 py-1 rounded">
+                                  v{testHistory.length + 1}
+                                </span>
+                              )}
                             </div>
                             <div className="space-y-1 text-sm">
                               <p><span className="text-muted-foreground">Source:</span> <code className="font-mono text-accent bg-accent/10 px-1.5 py-0.5 rounded">{testResult.sourceFilePath}</code></p>
                               <p><span className="text-muted-foreground">Test:</span> <code className="font-mono text-accent bg-accent/10 px-1.5 py-0.5 rounded">{testResult.testFilePath}</code></p>
                             </div>
-                            <pre className="font-code text-sm bg-black/30 p-4 rounded-md overflow-x-auto max-h-64">
-                              <code>{testResult.testFileContent}</code>
-                            </pre>
+                            
+                            {/* Action Buttons */}
+                            {step !== "running_tests" && !isEditing && (
+                              <div className="flex flex-wrap gap-2">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={handleCopyCode}
+                                  disabled={isRegenerating}
+                                >
+                                  {copiedCode ? (
+                                    <>
+                                      <Check className="mr-2 h-4 w-4 text-green-500" />
+                                      Copied!
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="mr-2 h-4 w-4" />
+                                      Copy Code
+                                    </>
+                                  )}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={handleStartEdit}
+                                  disabled={isRegenerating}
+                                >
+                                  <Edit3 className="mr-2 h-4 w-4" />
+                                  Edit Test Code
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={handleRegenerateTest}
+                                  disabled={isRegenerating}
+                                >
+                                  {isRegenerating ? (
+                                    <>
+                                      <Loader className="mr-2 h-4 w-4 animate-spin" />
+                                      Regenerating...
+                                    </>
+                                  ) : (
+                                    <>
+                                      <RotateCcw className="mr-2 h-4 w-4" />
+                                      Regenerate
+                                    </>
+                                  )}
+                                </Button>
+                                {testHistory.length > 0 && (
+                                  <Dialog open={showHistory} onOpenChange={setShowHistory}>
+                                    <DialogTrigger asChild>
+                                      <Button size="sm" variant="ghost">
+                                        <History className="mr-2 h-4 w-4" />
+                                        History ({testHistory.length})
+                                      </Button>
+                                    </DialogTrigger>
+                                    <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto">
+                                      <DialogHeader>
+                                        <DialogTitle>Test Version History</DialogTitle>
+                                        <DialogDescription>
+                                          View and restore previous versions of generated tests
+                                        </DialogDescription>
+                                      </DialogHeader>
+                                      <div className="space-y-4">
+                                        {testHistory.map((item, index) => (
+                                          <div key={index} className="border border-border rounded-md p-4">
+                                            <div className="flex items-center justify-between mb-2">
+                                              <div className="flex items-center gap-2">
+                                                <span className="font-medium text-sm">Version {item.version}</span>
+                                                {item.regenerated && (
+                                                  <span className="text-xs bg-blue-500/10 text-blue-400 px-2 py-0.5 rounded">
+                                                    Regenerated
+                                                  </span>
+                                                )}
+                                              </div>
+                                              <div className="flex items-center gap-2">
+                                                <span className="text-xs text-muted-foreground">
+                                                  {item.timestamp.toLocaleString()}
+                                                </span>
+                                                <Button
+                                                  size="sm"
+                                                  variant="outline"
+                                                  onClick={() => handleRestoreVersion(item.content, item.version)}
+                                                >
+                                                  Restore
+                                                </Button>
+                                              </div>
+                                            </div>
+                                            <pre className="font-code text-xs bg-black/30 p-3 rounded overflow-x-auto max-h-40">
+                                              <code>{item.content}</code>
+                                            </pre>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </DialogContent>
+                                  </Dialog>
+                                )}
+                              </div>
+                            )}
+                            
+                            {/* Edit Mode */}
+                            {isEditing ? (
+                              <div className="space-y-3">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-sm font-medium text-accent">✏️ Editing Test Code</span>
+                                  <div className="flex gap-2">
+                                    <Button size="sm" variant="ghost" onClick={handleCancelEdit}>
+                                      Cancel
+                                    </Button>
+                                    <Button size="sm" onClick={handleSaveEdit}>
+                                      Save Changes
+                                    </Button>
+                                  </div>
+                                </div>
+                                <Textarea
+                                  value={editedTestCode}
+                                  onChange={(e) => setEditedTestCode(e.target.value)}
+                                  className="font-mono text-sm min-h-[400px] bg-black/30"
+                                  placeholder="Edit your test code here..."
+                                />
+                              </div>
+                            ) : (
+                              <pre className="font-code text-sm bg-black/30 p-4 rounded-md overflow-x-auto max-h-64">
+                                <code>{testResult.testFileContent}</code>
+                              </pre>
+                            )}
                           </>
                         )}
                      </div>
@@ -612,6 +1150,23 @@ export function Workflow() {
                             >
                                 Create Pull Request
                             </Button>
+                            {testRunResult && (
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button variant="outline" size="icon">
+                                    <Download className="h-4 w-4" />
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                  <DropdownMenuItem onClick={() => handleExportResults('json')}>
+                                    Export as JSON
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => handleExportResults('markdown')}>
+                                    Export as Markdown
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            )}
                         </div>
                        </div>
                     )}

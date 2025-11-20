@@ -2,7 +2,7 @@
 
 ## Overview
 
-AutoPilot automatically runs unit tests with code coverage analysis after generating test files. This ensures your tests are not only passing but also provide adequate code coverage.
+cUnitsTest automatically runs unit tests with code coverage analysis after generating test files. This ensures your tests are not only passing but also provide adequate code coverage.
 
 ## What is Code Coverage?
 
@@ -10,7 +10,7 @@ Code coverage measures how much of your source code is executed when running tes
 
 ### Coverage Metrics
 
-AutoPilot tracks four key coverage metrics:
+cUnitsTest tracks four key coverage metrics:
 
 1. **Lines Coverage** - Percentage of code lines executed during tests
 2. **Branches Coverage** - Percentage of conditional branches tested

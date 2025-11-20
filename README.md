@@ -1,6 +1,6 @@
-# AutoPilot - Development Workflow Automation
+# cUnitsTest - Development Workflow Automation
 
-A powerful tool to streamline unit test creation for Venio CRM microservices and other projects. AutoPilot automates the entire workflow from Jira ticket to pull request with AI-powered test generation.
+A powerful tool to streamline unit test creation for Venio CRM microservices and other projects. cUnitsTest automates the entire workflow from Jira ticket to pull request with AI-powered test generation.
 
 ## ✨ Features
 
