@@ -425,7 +425,7 @@ export function Workflow() {
         commitMessage: prData.commitMessage,
         prTitle: prData.prTitle,
         prBody: prData.prBody,
-        baseBranch: "main",
+        baseBranch: "master",
       });
       setPrUrl(url);
       setProgress(100);
@@ -1441,7 +1441,7 @@ export function Workflow() {
                         <p className="text-muted-foreground">
                           Creates a pull request targeting the{" "}
                           <code className="font-mono text-accent bg-accent/10 px-1.5 py-0.5 rounded">
-                            main
+                            master
                           </code>{" "}
                           branch.
                         </p>

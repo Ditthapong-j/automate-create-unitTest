@@ -26,7 +26,7 @@ const VENIO_API_REPO = process.env.VENIO_API_REPO || "venio-api";
 // Reusing the same agent instructions for now, or we could have a specific one for bug fixing
 const VENIO_UNITTEST_AGENT_PATH =
   process.env.VENIO_UNITTEST_AGENT_PATH || ".github/agents/UnitsTest.agent.md";
-const VENIO_API_BRANCH = process.env.VENIO_API_BRANCH || "main";
+const VENIO_API_BRANCH = process.env.VENIO_API_BRANCH || "master";
 
 const INSTRUCTIONS_FILE_PATH = ".github/copilot-instructions.md";
 
